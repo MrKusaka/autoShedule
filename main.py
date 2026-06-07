@@ -1,5 +1,10 @@
 import calendar
+import random
+import json
+import os
 
+from openpyxl import Workbook
+from openpyxl.styles import PatternFill, Font, Alignment, Border, Side
 from datetime import datetime, date
 
 
@@ -38,7 +43,7 @@ count_shift(employess)
 
 
 
-def is_weekend(date: datetime, holidays) -> bool:
+def is_weekend(date: datetime, holidays: set) -> bool:
     """Проверяет, выходной ли день (сб, вс или праздник)"""
     is_weekend_day = date.weekday() >= 5  # 5=сб, 6=вс
     is_holiday = date.date() in holidays
@@ -69,6 +74,7 @@ def generate_schedule_skeleton(year: int, month: int, count_shift, holidays: set
             final_schedule[day]["Маша"] = "раняя_маши"
 
             four_employess = ["Илья", "Люба", "Егор", "Шамиль"]
+            # random.shuffle(weekday_shifts) # как-то надо перемешивать, но чтоб не повторялись смены
             for current_shift in weekday_shifts:
                 chosen_shift_weekday = min(four_employess, key=lambda name: count_shift[name][current_shift])
                 count_shift[chosen_shift_weekday][current_shift] += 1
@@ -77,13 +83,118 @@ def generate_schedule_skeleton(year: int, month: int, count_shift, holidays: set
 
                 print(f'День {day} - Будни, работает - {chosen_shift_weekday}, смена - {current_shift}')
             print(f'День {day} - Будни, работает - Маша, смена - раняя_маши')
-    print(count_shift)
+    print('график', count_shift)
+    print('распсание', final_schedule)
     return final_schedule
 
+def export_to_excel(final_schedule: dict, employess: list, year: int, month: int, filename="schedule.xlsx"):
+    # 1. Создаем новую книгу и выбираем активный лист
+    wb = Workbook()
+    ws = wb.active
+    ws.title = "График смен"
+
+    # Включаем сетку таблицы (чтобы границы ячеек были видны)
+    ws.views.sheetView[0].showGridLines = True
+
+    weekdays_ru = ["пн", "вт", "ср", "чт", "пт", "сб", "вс",]
+
+    # 2. Карта цветов для смен
+    COLOR_MAP = {
+        "раняя_маши": "8c7ac1",  # Фиолетовый
+        "раняя_1": "ddead4",  # Мягкий зеленый
+        "раняя_2": "abc2e7",  # Светло-зеленый
+        "средняя": "cba8bd",  # Персиковый
+        "поздняя": "f7e89d",  # Желтый
+        "дежурство": "5772d6",  # Синий
+        "выходной": "eacecc"  # Светло-серый
+    }
+
+    # Стили для текста и границ
+    font_main = Font(name="Calibri", size=11)
+    font_header = Font(name="Calibri", size=11, bold=True, color="333333")
+    align_center = Alignment(horizontal="center", vertical="center")
+    thin_border = Border(
+        left=Side(style='thin', color='000000'),
+        right=Side(style='thin', color='000000'),
+        top=Side(style='thin', color='000000'),
+        bottom=Side(style='thin', color='000000')
+    )
+
+    # 3. Создаем шапку таблицы: "День" и имена сотрудников
+    headers = ["День"] + employess
+    ws.append(headers)
+
+    # Стилизуем шапку таблицы (делаем темно-серой с белым текстом)
+    header_fill = PatternFill(start_color="F2F2F2", end_color="F2F2F2", fill_type="solid")
+    for col_num in range(1, len(headers) + 1):
+        cell = ws.cell(row=1, column=col_num)
+        cell.font = font_header
+        cell.fill = header_fill
+        cell.alignment = align_center
+        cell.border = thin_border
+
+    # 4. Заполняем таблицу данными построчно
+    for day, workers in final_schedule.items():
+        current_date = datetime(year, month, day)
+        weekday_name = weekdays_ru[current_date.weekday()]
+        formatted_date = f'{day:02d}.{month:02d} ({weekday_name})'
+        row_data = [formatted_date] + ['' for _ in employess]
+        ws.append(row_data)
+        current_row = ws.max_row
+
+        cell_day = ws.cell(row=current_row, column=1)
+        cell_day.alignment = align_center
+        cell_day.font = font_main
+        cell_day.border = thin_border
+
+        # 5. Красим ячейки со сменами
+        for col_idx, emp in enumerate(employess, start=2):
+            cell = ws.cell(row=current_row, column=col_idx)
+            shift_name = workers.get(emp, 'выходной')
+
+            # Накладываем цвет в зависимости от смены
+            if shift_name in COLOR_MAP:
+                cell.fill = PatternFill(start_color=COLOR_MAP[shift_name], end_color=COLOR_MAP[shift_name],
+                                        fill_type="solid")
+
+            cell.font = font_main
+            cell.alignment = align_center
+            cell.border = thin_border
+
+    # Автоматически выравниваем ширину колонок под текст
+    for col in ws.columns:
+        max_len = max(len(str(cell.value or '')) for cell in col)
+        col_letter = col[0].column_letter
+        ws.column_dimensions[col_letter].width = max(max_len + 3, 12)
+
+    # 6. Сохраняем файл на диск
+    wb.save(filename)
+    print(f"Таблица успешно сохранена в файл: {filename}")
 
 
-target_year = 2026
-target_month = 6
+if __name__ == "__main__":
+    history_file = 'history_counts.json'
 
-holidays = {date(2026, 6, 12)}
-shedule_data = generate_schedule_skeleton(target_year, target_month, count_shift(employess), holidays)
+    if os.path.exists(history_file):
+        try:
+            with open(history_file, 'r', encoding="utf-8") as f:
+                my_global_counts = json.load(f)
+            print('Данные загружены из истории прошлого месяца')
+        except json.JSONDecodeError:
+            print("Файл поврежден или содержит некорректный JSON.")
+
+    else:
+        print('Истории нет, создаем новый счетчик')
+        my_global_counts = count_shift(employess)
+
+    target_year = 2026
+    target_month = 7
+    file_name = 'График_июль_2026.xlsx'
+    holidays = {}  # date(2026, 6, 12) - например 12 июня день россии или пусто
+
+    shedule_data = generate_schedule_skeleton(target_year, target_month, my_global_counts, holidays)
+    export_to_excel(shedule_data, employess, target_year, target_month, file_name)
+
+    with open(history_file, 'w', encoding="utf-8") as f:
+        json.dump(my_global_counts, f, ensure_ascii=False, indent=4)
+    print('История смен сохранена')
